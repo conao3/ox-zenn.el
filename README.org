@@ -1,11 +1,14 @@
-#+title: ox-zenn.el
 #+author: Naoya Yamashita
 
-[[https://github.com/conao3/ox-zenn.el][https://raw.githubusercontent.com/conao3/files/master/blob/headers/png/ox-zenn.el.png]]
+#+html: <p align="center"><img src="docs/assets/banner.png" alt="ox-zenn.el: Export Org mode files to Zenn Markdown articles" width="880"></p>
 
-[[https://github.com/conao3/ox-zenn.el/blob/master/LICENSE][https://img.shields.io/github/license/conao3/ox-zenn.el.svg?style=flat-square]]
-[[https://github.com/conao3/ox-zenn.el/releases][https://img.shields.io/github/tag/conao3/ox-zenn.el.svg?style=flat-square]]
-[[https://github.com/conao3/ox-zenn.el/actions][https://github.com/conao3/ox-zenn.el/workflows/Main%20workflow/badge.svg]]
+#+html: <p align="center"><strong>Export Org mode files to Zenn Markdown articles</strong></p>
+
+#+html: <p align="center"><a href="https://github.com/conao3/ox-zenn.el/actions/workflows/test.yml"><img src="https://github.com/conao3/ox-zenn.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/ox-zenn.el"><img src="https://img.shields.io/static/v1?label=elispore&message=ox-zenn.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/ox-zenn.el" alt="License"></a> <a href="ox-zenn.el"><img src="https://img.shields.io/badge/Emacs-29.1%2B-7F5AB6" alt="Emacs 29.1+"></a> <a href="https://github.com/conao3/ox-zenn.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/ox-zenn.el?style=flat" alt="GitHub stars"></a></p>
+
+#+html: <p align="center"><a href="#installation">Install</a> | <a href="#usage">Usage</a> | <a href="#configuration">Configuration</a> | <a href="#license">License</a></p>
+
+#+html: <h1>ox-zenn.el</h1>
 
 Zenn-flavored Markdown export backend for Org mode.
 
