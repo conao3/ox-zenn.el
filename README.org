@@ -20,7 +20,7 @@ ox-zenn provides an Org mode export backend for [[https://zenn.dev/][Zenn]], a p
 
 ** Features
 
-- Full Zenn Markdown syntax support
+- Zenn message boxes, details blocks, and link cards
 - YAML frontmatter generation
 - Code block language highlighting
 - Table conversion
@@ -92,68 +92,32 @@ Or per-document:
 #+options: headline-offset:1
 #+end_src
 
-** Last Modified Timestamp
+** Article Frontmatter
 
-ox-zenn inserts a =last_modified= frontmatter field by default. To disable this:
+Set the article title and topics with =#+TITLE= and =#+GFM_TAGS=.
+Use =#+GFM_CUSTOM_FRONT_MATTER= for other Zenn article fields.
 
-#+begin_src emacs-lisp
-;; Global setting
-(setq org-zenn-with-last-modified nil)
-#+end_src
+#+begin_example
+#+TITLE: A Zenn article
+#+GFM_TAGS: emacs org
+#+GFM_CUSTOM_FRONT_MATTER: :emoji 📝 :type tech :published false
+#+end_example
 
-Or per-document:
+** Link Cards and Images
 
-#+begin_src org
-#+options: last-modified:nil
-#+end_src
+An HTTP or HTTPS link alone in a paragraph exports as a bare URL for Zenn
+to embed. Use =[[card://https://example.com/article]]= to request a link
+card explicitly. Give the link a description to export a text link.
 
-* Known Limitations
+For images, set =:alt= and =:width= with =#+ATTR_HTML=. Use =#+CAPTION=
+to add a caption below a standalone image. Setting =:alt= or =:width=
+also marks a standalone HTTP or HTTPS link as an image when the URL has
+no file extension.
 
-** Column Groups in Tables
+** Tables
 
-Tables using Org's [[https://orgmode.org/manual/Column-Groups.html][column groups]] feature are not fully supported.
-
-#+begin_src org
-  |   | Head | Head | Head      |
-  |---+------+------+-----------|
-  | / | <    | >    | <>        |
-  |   | Text | Text | Teeeeeext |
-  |   | Text | Text | Text      |
-#+end_src
-
-Transforms into:
-
-#+begin_src markdown
-  | Head | Head || Head |
-  | --- | --- | --- |
-  | Text | Text || Teeeeeext |
-  | Text | Text || Text |
-#+end_src
-
-** Multiple Horizontal Rules in Tables
-
-Tables with multiple horizontal separators (row groups) will have the extra separators stripped:
-
-#+begin_src org
-  | Head | Head | Head      |
-  |------+------+-----------|
-  | Text | Text | Teeeeeext |
-  | Text | Text | Text      |
-  |------+------+-----------|
-  | Text | Text | Text      |
-  | Text | Text | Text      |
-#+end_src
-
-Transforms into:
-
-#+begin_src markdown
-  | Head | Head | Head      |
-  | ---- | ---- | --------- |
-  | Text | Text | Teeeeeext |
-  | Text | Text | Text      |
-  | Text | Text | Text      |
-  | Text | Text | Text      |
-#+end_src
+Zenn uses the first exported row as the header. Org column-group
+markers and additional horizontal separators are omitted.
 
 * Contributing
 

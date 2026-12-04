@@ -1,4 +1,4 @@
-;;; ox-zenn.el --- Zenn flavored markdown backend for org export engine  -*- lexical-binding: t; -*-
+;;; ox-zenn.el --- Export Org files to Zenn Markdown  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2020  Naoya Yamashita
 
@@ -24,14 +24,18 @@
 ;;; Commentary:
 
 ;; Zenn flavored markdown backend for org export engine.
+;; Load this library, then use C-c C-e z to export an Org buffer to Zenn.
 ;; Zenn: https://zenn.dev/
 
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'json)
 (require 'ox-md)
 (require 'ox-publish)
+(require 'seq)
+(require 'url-util)
 
 (defgroup org-zenn nil
   "Zenn flavored markdown backend for org export engine.
@@ -43,26 +47,28 @@ Zenn: https://zenn.dev/"
   :menu-entry
   '(?z "Export to Zenn Flavored Markdown"
        ((?Z "To temporary buffer"
-            (lambda (a s v b) (org-zenn-export-as-markdown a s v)))
+            (lambda (a s v b) (org-zenn-export-as-markdown a s v b)))
         (?z "To file"
-            (lambda (a s v b) (org-zenn-export-to-markdown a s v)))
+            (lambda (a s v b) (org-zenn-export-to-markdown a s v b)))
         (?o "To file and open"
             (lambda (a s v b)
               (if a
-                  (org-zenn-export-to-markdown t s v)
-                (org-open-file (org-zenn-export-to-markdown nil s v)))))))
+                  (org-zenn-export-to-markdown t s v b)
+                (org-open-file (org-zenn-export-to-markdown nil s v b)))))))
   :translate-alist
   '((headline . org-zenn-headline)
     (paragraph . org-zenn-paragraph)
+    (plain-text . org-zenn-plain-text)
     (strike-through . org-zenn-strike-through)
     (src-block . org-zenn-src-block)
     (link . org-zenn-link)
+    (keyword . org-zenn-keyword)
     (quote-block . org-zenn-quote-block)
     (latex-fragment . org-zenn-latex-fragment)
     (footnote-reference . org-zenn-footnote-reference)
-    (table-cell . ox-zenn-table-cell)
-    (table-row . ox-zenn-table-row)
-    (table . ox-zenn-table)
+    (table-cell . org-zenn-table-cell)
+    (table-row . org-zenn-table-row)
+    (table . org-zenn-table)
     (inner-template . org-zenn-inner-template)
     (template . org-zenn-template))
   :options-alist
@@ -70,6 +76,7 @@ Zenn: https://zenn.dev/"
   '((:last-modified "LAST_MODIFIED" nil (format-time-string "<%Y-%m-%d %a>"))
     (:with-last-modified nil "last-modified" org-zenn-with-last-modified)
     (:gfm-headline-offset nil "headline-offset" org-zenn-headline-offset)
+    (:zenn-headline-anchors nil nil nil)
     (:gfm-layout "GFM_LAYOUT" nil org-zenn-layout)
     (:gfm-category "GFM_CATEGORY" nil org-zenn-category)
     (:gfm-tags "GFM_TAGS" nil org-zenn-tags)
@@ -120,7 +127,7 @@ Zenn: https://zenn.dev/"
   :type 'string)
 
 (defcustom org-zenn-tags ""
-  "Default gfm tags devided by spaces."
+  "Default space-separated Zenn topics."
   :group 'org-zenn
   :type 'string)
 
@@ -132,14 +139,8 @@ Zenn: https://zenn.dev/"
 
 ;;; functions
 
-(defun org-zenn--make-string (n string)
-  "Build a string by concatenating N times STRING."
-  (if (<= n 0)
-      ""
-    (let (out) (dotimes (_ n out) (setq out (concat string out))))))
-
 (defun org-zenn--parse-property-arguments (str)
-  "Return an alist converted from a string STR of Hugo property value.
+  "Return an alist of Zenn frontmatter entries parsed from STR.
 
 STR is of type \":KEY1 VALUE1 :KEY2 VALUE2 ..\".  Given that, the
 returned value is ((KEY1 . VALUE1) (KEY2 . VALUE2) ..).
@@ -149,171 +150,178 @@ convert to ((foo . \"bar\") (baz . 1) (zoo . \"two words\"))."
   (mapcar
    (lambda (elm)
      `(,(intern (substring (symbol-name (car elm)) 1)) . ,(cdr elm)))
-   (org-babel-parse-header-arguments str)))
+   (org-babel-parse-header-arguments str t)))
+
+(defun org-zenn--headline-level (headline info)
+  "Return the Markdown heading level for HEADLINE using INFO."
+  (let* ((level (+ (org-export-get-relative-level headline info)
+                   (1- (or (plist-get info :md-toplevel-hlevel) 1))
+                   (or (plist-get info :gfm-headline-offset) 0)))
+         (style (plist-get info :md-headline-style)))
+    (unless (org-export-low-level-p headline info)
+      (cond
+       ((and (memq style '(atx mixed)) (<= level 6)) (max 1 level))
+       ((and (eq style 'setext) (<= level 2)) (max 1 level))))))
+
+(defun org-zenn--headline-parts (headline title info)
+  "Return heading text and tags for HEADLINE with TITLE and INFO."
+  (let ((todo (and (plist-get info :with-todo-keywords)
+                   (org-element-property :todo-keyword headline)))
+        (priority (and (plist-get info :with-priority)
+                       (org-element-property :priority headline)))
+        (tags (and (plist-get info :with-tags)
+                   (org-export-get-tags headline info))))
+    (list (concat (and todo (concat todo " "))
+                  (and priority (format "[#%s] " (if (characterp priority)
+                                                    (char-to-string priority)
+                                                  priority)))
+                  title)
+          (and tags (concat "     " (org-make-tag-string tags))))))
 
 (defun org-zenn-headline (headline contents info)
-  "Make HEADLINE string.
-CONTENTS is the headline contents.
-INFO is a plist used as a communication channel."
-  (cl-flet ((parsenum (elm) (or (and (numberp elm) elm)
-                                (and (stringp elm) (string-to-number elm))
-                                0)))
-    (let* ((num (plist-get info :gfm-headline-offset))
-           (info (if (= 0 num)
-                     info
-                   (plist-put info :headline-offset num))))
-      (org-zenn--md-headline headline contents info))))
-
-(defun org-zenn--md-headline (headline contents info)
-  "Transcode HEADLINE element into Markdown format.
-CONTENTS is the headline contents.  INFO is a plist used as
-a communication channel.
-
-see `org-md-headline'."
+  "Transcode HEADLINE and its CONTENTS using export options INFO."
   (unless (org-element-property :footnote-section-p headline)
-    (let* ((level (org-export-get-relative-level headline info))
-	   (title (org-export-data (org-element-property :title headline) info))
-	   (todo (when (plist-get info :with-todo-keywords)
-		   (let ((todo (org-element-property :todo-keyword headline)))
-		     (and todo (concat (org-export-data todo info) " ")))))
-	   (tags (when (plist-get info :with-tags)
-		   (let ((tag-list (org-export-get-tags headline info)))
-		     (when tag-list
-		       (concat "     " (org-make-tag-string tag-list))))))
-	   (priority (when (plist-get info :with-priority)
-		       (let ((char (org-element-property :priority headline)))
-		         (when char
-                           (format "[#%c] " char)))))
-	   ;; Headline text without tags.
-	   (heading (concat todo priority title))
-	   (style (plist-get info :md-headline-style)))
-      (cond
-       ;; Cannot create a headline.  Fall-back to a list.
-       ((or (org-export-low-level-p headline info)
-	    (not (memq style '(atx setext)))
-	    (and (eq style 'atx) (> level 6))
-	    (and (eq style 'setext) (> level 2)))
-	(let ((bullet
-	       (if (not (org-export-numbered-headline-p headline info))
-                   "-"
-		 (concat
-                  (number-to-string
-		   (car (last (org-export-get-headline-number headline info))))
-		  "."))))
-	  (concat
-           bullet
-           (make-string (- 4 (length bullet)) ?\s)
-           heading
-           tags "\n\n"
-	   (and contents (replace-regexp-in-string "^" "    " contents)))))
-       (t
-	(concat
-         (org-md--headline-title style level heading nil tags)
-	 contents))))))
+    (pcase-let* ((title (org-export-data (org-element-property :title headline) info))
+                 (`(,heading ,tags) (org-zenn--headline-parts headline title info))
+                 (level (org-zenn--headline-level headline info)))
+      (if level
+          (concat (org-md--headline-title
+                   (if (and (eq (plist-get info :md-headline-style) 'mixed)
+                            (<= level 2))
+                       'setext
+                     (plist-get info :md-headline-style))
+                   level heading nil tags)
+                  contents)
+        (let ((bullet
+               (if (org-export-numbered-headline-p headline info)
+                   (format "%d." (car (last (org-export-get-headline-number headline info))))
+                 "-")))
+          (concat bullet (make-string (max 1 (- 4 (length bullet))) ?\s)
+                  heading tags "\n\n"
+                  (and contents (replace-regexp-in-string "^" "    " contents))))))))
 
-(defun org-zenn--md--headline-referred-p (headline info)
-  "Non-nil when HEADLINE is being referred to.
-INFO is a plist used as a communication channel.  Links and table
-of contents can refer to headlines.
+(defconst org-zenn--plain-text-backend
+  (org-export-create-backend
+   :transcoders
+   `((plain-text . ,(lambda (text _info) text))
+     (link . ,(lambda (link desc _info)
+                (or desc (org-element-property :raw-link link))))
+     (entity . ,(lambda (entity _contents _info)
+                  (org-element-property :utf-8 entity)))
+     ,@(mapcar (lambda (type)
+                 (cons type (lambda (datum _contents _info)
+                              (org-element-property :value datum))))
+               '(code verbatim latex-fragment))
+     ,@(mapcar (lambda (type)
+                 (cons type (lambda (_datum contents _info) contents)))
+               '(bold italic strike-through underline subscript superscript))))
+  "Backend for plain text titles and Markdown heading anchor text.")
 
-see `ox-md--headline-referred-p'."
-  (unless (org-element-property :footnote-section-p headline)
-    (or
-     ;; Global table of contents includes HEADLINE.
-     (when (plist-get info :with-toc)
-       (memq headline
-	     (org-export-collect-headlines info (plist-get info :with-toc))))
-     ;; A local table of contents includes HEADLINE.
-     (cl-some
-      (lambda (h)
-	(let ((section (car (org-element-contents h))))
-	  (and
-	   (eq 'section (org-element-type section))
-	   (org-element-map section 'keyword
-	     (lambda (keyword)
-	       (when (equal "TOC" (org-element-property :key keyword))
-		 (let ((case-fold-search t)
-		       (value (org-element-property :value keyword)))
-		   (when (string-match-p "\\<headlines\\>" value)
-		     (let ((n (and
-			       (string-match "\\<[0-9]+\\>" value)
-			       (string-to-number (match-string 0 value))))
-			   (local? (string-match-p "\\<local\\>" value)))
-		       (memq headline
-			     (org-export-collect-headlines
-			      info n (and local? keyword))))))))
-	     info t))))
-      (org-element-lineage headline))
-     ;; A link refers internally to HEADLINE.
-     (org-element-map (plist-get info :parse-tree) 'link
-       (lambda (link)
-	 (eq headline
-             ;; <FIXPOINT>
-
-             ;; (pcase (org-element-property :type link)
-	     ;;   ((or "custom-id" "id") (org-export-resolve-id-link link info))
-	     ;;   ("fuzzy" (org-export-resolve-fuzzy-link link info))
-	     ;;   (_ nil))
-
-             (let ((transcoder (org-export-transcoder link info)))
-               (when transcoder
-                 (funcall transcoder headline nil info)))
-
-             ;; <FIXPOINT>
-             ))
-       info t))))
+(defun org-zenn--headline-anchors (info)
+  "Return Zenn heading anchors keyed by Org headline in INFO."
+  (or (plist-get info :zenn-headline-anchors)
+      (let ((anchors (make-hash-table :test #'eq))
+            (used (make-hash-table :test #'equal)))
+        (dolist (headline (org-export-collect-headlines info))
+          (let ((level (org-zenn--headline-level headline info)))
+            (when (and level (<= level 4))
+              (let* ((title (org-export-data-with-backend
+                             (org-element-property :title headline)
+                             org-zenn--plain-text-backend info))
+                     (heading (apply #'concat
+                                     (org-zenn--headline-parts headline title info)))
+                     (base (url-hexify-string
+                            (replace-regexp-in-string
+                             "[[:space:]]+" "-" (downcase (string-trim heading)))
+                            (append '(?! ?' ?\( ?\) ?~) url-unreserved-chars)))
+                     (slug base)
+                     (suffix 0))
+                (while (gethash slug used)
+                  (setq slug (format "%s-%d" base (cl-incf suffix))))
+                (puthash slug t used)
+                (puthash headline slug anchors)))))
+        (plist-put info :zenn-headline-anchors anchors)
+        anchors)))
 
 (defun org-zenn-link (link contents info)
-  "Transcode LINK object into Markdown format.
-CONTENTS is the link's description.  INFO is a plist used as
-a communication channel."
+  "Transcode LINK with description CONTENTS using export options INFO."
   (let* ((type (org-element-property :type link))
          (path (org-element-property :path link))
          (parent (org-export-get-parent link))
          (attr (org-export-read-attribute :attr_html parent))
-         (urlp (member type '("http" "https" "ftp" "mailto"))))
+         (http-link-p (member type '("http" "https")))
+         (url (if http-link-p (concat type ":" path) path))
+         (standalone (and (eq 'paragraph (org-element-type parent))
+                          (eq link (car (org-element-contents parent)))
+                          (cl-every (lambda (object)
+                                      (and (stringp object) (string-blank-p object)))
+                                    (cdr (org-element-contents parent))))))
     (cond
-     ((org-export-inline-image-p link org-html-inline-image-rules)
-      (format "![%s](%s%s)"
-              (or (plist-get attr :alt) "")
-              (if urlp (concat type ":" path) path)
-              (let ((width (plist-get attr :width)))
-                (or (when width
-                      (concat
-                       " ="
-                       (replace-regexp-in-string "px" "x" width)))
-                    ""))))
-     ((string= type "fuzzy")
-      (or (when (string-match "\\([a-z0-9-]+\\)://\\(.*\\)" path)
-            (let ((scheme (match-string 1 path))
-                  (value (match-string 2 path)))
-              (format "@[%s](%s)" scheme value)))
-          (org-md-link link contents info)))
-     (t
-      (org-md-link link contents info)))))
+     ((or (org-export-inline-image-p link org-html-inline-image-rules)
+          (and standalone http-link-p (not contents)
+               (or (plist-get attr :alt) (plist-get attr :width))))
+      (let ((alt (plist-get attr :alt))
+            (width (plist-get attr :width))
+            (caption (and standalone (org-export-get-caption parent))))
+        (concat
+         (format "![%s](%s%s)"
+                 (or (and alt (replace-regexp-in-string "[][\\\\]" "\\\\\\&" alt)) "")
+                 (replace-regexp-in-string "[ ()]" #'url-hexify-string url t t)
+                 (if (and width (string-match "\\`\\([0-9]+\\)\\(?:px\\|x\\)?\\'" width))
+                     (concat " =" (match-string 1 width) "x")
+                   ""))
+         (when caption
+           (format "\n*%s*" (org-export-data caption info))))))
+     ((and http-link-p standalone (not contents))
+      url)
+     ((and (equal type "fuzzy")
+           (string-match "\\`\\([a-z0-9-]+\\)://\\(.+\\)\\'" path))
+      (format "@[%s](%s)" (match-string 1 path) (match-string 2 path)))
+     ((member type '("custom-id" "id" "fuzzy"))
+      (let* ((destination (if (equal type "fuzzy")
+                              (org-export-resolve-fuzzy-link link info)
+                            (org-export-resolve-id-link link info)))
+             (anchor (and (eq 'headline (org-element-type destination))
+                          (gethash destination (org-zenn--headline-anchors info)))))
+        (if anchor
+            (format "[%s](#%s)"
+                    (cond
+                     (contents contents)
+                     ((org-export-numbered-headline-p destination info)
+                      (mapconcat #'number-to-string
+                                 (org-export-get-headline-number destination info) "."))
+                     (t (org-export-data (org-element-property :title destination) info)))
+                    anchor)
+          (org-md-link link contents info))))
+     (t (org-md-link link contents info)))))
 
 (defun org-zenn-quote-block (quote-block contents info)
-  "Transcode QUOTE-BLOCK element into Markdown format.
-CONTENTS is the quote-block contents.  INFO is a plist used as
-a communication channel."
-  (let ((attr (org-export-read-attribute :attr_html quote-block)))
-    (pcase (plist-get attr :x-type)
-      ("message"
-       (concat ":::message\n" contents ":::"))
-      ("alert"
-       (concat ":::message alert\n" contents ":::"))
-      ("details"
-       (concat
-        (format ":::details %s\n" (or (plist-get attr :x-summary) "details"))
-        contents
-        ":::"))
-      (_
-       (org-md-quote-block quote-block contents info)))))
+  "Transcode QUOTE-BLOCK and its CONTENTS using export options INFO."
+  (let* ((attr (org-export-read-attribute :attr_html quote-block))
+         (label (pcase (plist-get attr :x-type)
+                  ("message" "message")
+                  ("alert" "message alert")
+                  ("details" (concat "details " (or (plist-get attr :x-summary) "details"))))))
+    (if (not label)
+        (org-md-quote-block quote-block contents info)
+      (let ((length 3)
+            (start 0))
+        (while (string-match "^[ \t]*\\(:\\{3,\\}\\)" (or contents "") start)
+          (setq length (max length (1+ (- (match-end 1) (match-beginning 1))))
+                start (match-end 0)))
+        (let ((fence (make-string length ?:)))
+          (concat fence label "\n" (org-trim contents) "\n" fence))))))
 
-(defun org-zenn-latex-fragment (latex-fragment _contents _info)
-  "Transcode a LATEX-FRAGMENT object from Org to HTML.
-CONTENTS is nil.  INFO is a plist holding contextual information."
-  (org-element-property :value latex-fragment))
+(defun org-zenn-latex-fragment (latex-fragment _contents info)
+  "Transcode LATEX-FRAGMENT as Zenn math when enabled in INFO."
+  (when (plist-get info :with-latex)
+    (let ((value (org-element-property :value latex-fragment)))
+      (cond
+       ((or (string-prefix-p "\\[" value) (string-prefix-p "$$" value))
+        (concat "\n\n$$\n" (string-trim (substring value 2 -2)) "\n$$\n\n"))
+       ((string-prefix-p "\\(" value)
+        (concat "$" (substring value 2 -2) "$"))
+       (t value)))))
 
 (defun org-zenn-strike-through (_strike-through contents _info)
   "Transcode STRIKE-THROUGH from Org to Markdown (GFM).
@@ -322,145 +330,102 @@ holding contextual information."
   (format "~~%s~~" contents))
 
 (defun org-zenn-src-block (src-block _contents info)
-  "Transcode SRC-BLOCK element into Github Flavored Markdown format.
-CONTENTS is nil.  INFO is a plist used as a communication channel."
-  (let* ((lang (org-element-property :language src-block))
-         (body (org-export-format-code-default src-block info)))
-    (format "```%s\n%s```" lang body)))
+  "Transcode SRC-BLOCK as fenced Markdown code using INFO."
+  (let ((language (org-element-property :language src-block))
+        (body (org-export-format-code-default src-block info))
+        (length 3)
+        (start 0))
+    (while (string-match "`+" body start)
+      (setq length (max length (1+ (- (match-end 0) (match-beginning 0))))
+            start (match-end 0)))
+    (let ((fence (make-string length ?`)))
+      (concat fence language "\n" body
+              (unless (or (string-empty-p body) (string-suffix-p "\n" body)) "\n")
+              fence))))
 
-(defun org-zenn-paragraph (paragraph contents info)
-  "Transcode PARAGRAPH element into Github Flavoured Markdown format.
-CONTENTS is the paragraph contents.  INFO is a plist used as a
-communication channel."
-  (unless (plist-get info :preserve-breaks)
-    (setq contents (concat (mapconcat #'identity (split-string contents) " ") "\n")))
-  (let ((first-object (car (org-element-contents paragraph))))
-    ;; If paragraph starts with a #, protect it.
-    (if (and (stringp first-object) (string-match "\\`#" first-object))
-        (replace-regexp-in-string "\\`#" "\\#" contents nil t)
-      contents)))
+(defun org-zenn-plain-text (text info)
+  "Transcode TEXT as Markdown using export options INFO."
+  (org-md-plain-text
+   (if (plist-get info :preserve-breaks)
+       text
+     (replace-regexp-in-string "[ \t]*\n[ \t]*" " " text))
+   info))
+
+(defun org-zenn-paragraph (paragraph contents _info)
+  "Transcode PARAGRAPH and preserve Markdown blocks in CONTENTS."
+  (when contents
+    (let ((text (string-trim contents))
+          (first-object (car (org-element-contents paragraph))))
+      (if (and (stringp first-object) (string-prefix-p "#" first-object))
+          (concat "\\" text)
+        text))))
 
 (defun org-zenn-toc (depth info &optional scope)
-  "Build a table of contents.
-DEPTH is an integer specifying the depth of the table.  INFO is
-a plist used as a communication channel.  Optional argument SCOPE
-is an element defining the scope of the table.  Return the table
-of contents as a string, or nil if it is empty."
-  (let ((headlines (org-export-collect-headlines info depth scope)))
-    (when headlines
-      (string-join
-       (mapcar
-        (lambda (headline)
-	  (let* ((headline-number (org-export-get-headline-number headline info))
-	         (todo (when (plist-get info :with-todo-keywords)
-		         (let ((todo (org-element-property :todo-keyword headline)))
-		           (when todo (org-export-data todo info)))))
-	         (todo-type (when todo (org-element-property :todo-type headline)))
-	         (priority (when (plist-get info :with-priority)
-			     (org-element-property :priority headline)))
-	         (text (org-export-data-with-backend
-		        (org-export-get-alt-title headline info)
-		        (org-export-toc-entry-backend 'html)
-		        info))
-	         (tags (when (eq (plist-get info :with-tags) t)
-		         (org-export-get-tags headline info))))
-            (format "%s- [%s](#%s)"
-                    (org-zenn--make-string
-                     (+ -3
-                        (plist-get info :html-toplevel-hlevel)
-                        (org-export-get-relative-level headline info))
-                     "  ")
-	            (concat
-	             (unless (org-export-low-level-p headline info)
-		       (org-export-numbered-headline-p headline info)
-		       (concat
-                        (mapconcat #'number-to-string headline-number ".")
-			". "))
-	             (apply (plist-get info :html-format-headline-function)
-		            todo todo-type priority text tags :section-number nil))
-	            (let ((title (car-safe (org-element-property :title headline))))
-                      (if (not title)
-                          ""
-                        (url-hexify-string
-                         (replace-regexp-in-string
-                          " " "-" (downcase title))))))))
-	headlines)
-       "\n"))))
+  "Build a table of contents to DEPTH in SCOPE using INFO."
+  (let* ((anchors (org-zenn--headline-anchors info))
+         (headlines (seq-filter (lambda (headline) (gethash headline anchors))
+                                (org-export-collect-headlines info depth scope)))
+         (base-level (when headlines
+                       (apply #'min (mapcar (lambda (headline)
+                                              (org-export-get-relative-level headline info))
+                                            headlines)))))
+    (mapconcat
+     (lambda (headline)
+       (format "%s- [%s](#%s)"
+               (make-string (* 2 (- (org-export-get-relative-level headline info)
+                                    base-level))
+                            ?\s)
+               (concat
+                (when (org-export-numbered-headline-p headline info)
+                  (concat (mapconcat #'number-to-string
+                                     (org-export-get-headline-number headline info) ".")
+                          ". "))
+                (org-export-data-with-backend
+                 (org-export-get-alt-title headline info)
+                 (org-export-toc-entry-backend 'md) info))
+               (gethash headline anchors)))
+     headlines "\n")))
 
-(defvar ox-zenn-width-cookies nil)
-(defvar ox-zenn-width-cookies-table nil)
+(defun org-zenn-keyword (keyword contents info)
+  "Transcode KEYWORD with CONTENTS using export options INFO."
+  (let ((value (org-element-property :value keyword))
+        (case-fold-search t))
+    (if (and (equal (org-element-property :key keyword) "TOC")
+             (string-match "\\`headlines\\(?:[ \t]+\\([0-9]+\\)\\)?" value))
+        (let ((depth (and (match-string 1 value)
+                          (string-to-number (match-string 1 value))))
+              (scope (cond
+                      ((string-match ":target +\\(\".+?\"\\|\\S-+\\)" value)
+                       (org-export-resolve-link (org-strip-quotes (match-string 1 value))
+                                                info))
+                      ((string-match-p "\\<local\\>" value) keyword))))
+          (org-zenn-toc depth info scope))
+      (org-md-keyword keyword contents info))))
 
-(defun ox-zenn-table-col-width (table column info)
-  "Return width of TABLE at given COLUMN.
-INFO is a plist used as communication channel.
-Width of a column is determined either by inquerying `ox-zenn-width-cookies'
-in the column, or by the maximum cell with in the column."
-  (let ((cookie (when (hash-table-p ox-zenn-width-cookies)
-                  (gethash column ox-zenn-width-cookies))))
-    (if (and (eq table ox-zenn-width-cookies-table)
-             cookie)
-        cookie
-      (unless (and (eq table ox-zenn-width-cookies-table)
-                   (hash-table-p ox-zenn-width-cookies))
-        (setq ox-zenn-width-cookies (make-hash-table))
-        (setq ox-zenn-width-cookies-table table))
-      (let ((max-width 0)
-            (specialp (org-export-table-has-special-column-p table)))
-        (org-element-map table 'table-row
-          (lambda (row)
-            (setq max-width
-                  (max max-width
-                       (length
-                        (org-export-data
-                         (org-element-contents
-                          (nth column
-                               (if specialp
-                                   (car (org-element-contents row))
-                                 (org-element-contents row))))
-                         info)))))
-          info)
-        (puthash column max-width ox-zenn-width-cookies)))))
+(defun org-zenn-table-cell (_cell contents _info)
+  "Transcode a Markdown table cell containing CONTENTS."
+  (concat " " (replace-regexp-in-string "|" "\\|" (or contents "") nil t) " |"))
 
-(defun ox-zenn-table-cell (table-cell contents info)
-  "Transcode TABLE-CELL element from Org into GFM.
-CONTENTS is content of the cell.
-INFO is a plist used as a communication channel."
-  (let* ((table (org-export-get-parent-table table-cell))
-         (column (cdr (org-export-table-cell-address table-cell info)))
-         (width (ox-zenn-table-col-width table column info))
-         (contents* (or contents "")))
-    (concat
-     (if (org-export-table-cell-starts-colgroup-p table-cell info) "| " " ")
-     contents*
-     (org-zenn--make-string (- width (string-width contents*)) " ")
-     " |")))
+(defun org-zenn-table-row (_row contents _info)
+  "Return Markdown row cell CONTENTS."
+  contents)
 
-(defun ox-zenn-table-row (table-row contents info)
-  "Transcode TABLE-ROW element from Org into GFM.
-CONTENTS is cell contents of TABLE-ROW.
-INFO is a plist used as a communication channel."
-  (let ((table (org-export-get-parent-table table-row)))
-    (if (not (and (eq 'rule (org-element-property :type table-row))
-                  ;; In GFM, rule is valid only at second row.
-                  (= 1 (cl-position
-                        table-row
-                        (org-element-map table 'table-row #'identity info)))))
-        contents
-      (concat
-       "| "
-       (mapconcat
-        (lambda (col)
-          (let ((width (max 3 (ox-zenn-table-col-width table col info))))
-            (make-string (if (< width 1) 1 width) ?-)))
-        (number-sequence 0 (- (cdr (org-export-table-dimensions table info)) 1))
-        " | ")
-       " |"))))
-
-(defun ox-zenn-table (_table contents _info)
-  "Transcode TABLE element into Github Flavored Markdown table.
-CONTENTS is the contents of the table.
-INFO is a plist holding contextual information."
-  (replace-regexp-in-string "\n\n" "\n" contents))
+(defun org-zenn-table (table _contents info)
+  "Transcode TABLE as a Markdown table using INFO."
+  (if (eq (org-element-property :type table) 'table.el)
+      (org-export-with-backend 'md table nil info)
+    (let ((columns (cdr (org-export-table-dimensions table info)))
+          (rows (org-element-map table 'table-row
+                  (lambda (row)
+                    (when (eq 'standard (org-element-property :type row))
+                      (concat "| " (org-trim (org-export-data row info)))))
+                  info)))
+      (when rows
+        (string-join
+         (cons (pop rows)
+               (cons (concat "|" (apply #'concat (make-list columns " --- |")))
+                     rows))
+         "\n")))))
 
 (defun org-zenn-footnote-reference (footnote-reference _contents info)
   "Transcode a FOOTNOTE-REFERENCE element from Org to HTML.
@@ -475,12 +440,11 @@ INFO is a plist used as a communication channel."
     (lambda (definition)
       (pcase definition
         (`(,n ,_ ,def)
-	 ;; `org-export-collect-footnote-definitions' can return
-	 ;; two kinds of footnote definitions: inline and blocks.
-	 ;; Since this should not make any difference in the HTML
-	 ;; output, we wrap the inline definitions within
-	 ;; a "footpara" class paragraph.
-	 (format "[^%d]: %s" n (org-trim (org-export-data def info))))))
+         (format "[^%d]: %s" n
+                 (replace-regexp-in-string
+                  "\n[^\n]"
+                  (lambda (match) (concat "\n    " (substring match 1)))
+                  (org-trim (org-export-data def info)) t t)))))
     (org-export-collect-footnote-definitions info)
     "\n")
    "\n"))
@@ -491,9 +455,9 @@ CONTENTS is the transcoded contents string.  INFO is a plist
 holding export options."
   (concat
    ;; Table of contents.
-   (let ((depth (plist-get info :with-toc)))
-     (when depth
-       (concat (org-zenn-toc depth info) "\n\n")))
+   (when-let* ((depth (plist-get info :with-toc))
+               (toc (org-string-nw-p (org-zenn-toc depth info))))
+     (concat toc "\n\n"))
 
    ;; Document contents.
    contents
@@ -506,7 +470,7 @@ holding export options."
 
 (defun org-zenn-template (contents info)
   "Add frontmatter in Zenn Flavoured Markdown format.
-CONTENTS is GFM formart string, INFO is communication channel."
+CONTENTS is the Markdown body.  INFO holds the export options."
   (cl-flet ((strgen (key fmt &optional fn)
                     (let ((val (plist-get info key)))
                       (when (and val
@@ -516,18 +480,22 @@ CONTENTS is GFM formart string, INFO is communication channel."
                         (format fmt (funcall (or fn #'identity) (plist-get info key)))))))
     (concat
      "---\n"
-     ;; TODO: Currently, Zenn requires specifing only what it needs.
+     ;; Zenn article properties are emitted below.
      ;; (strgen :gfm-layout "layout: %s\n")
      ;; (strgen :author "author: %s\n"
      ;;         (lambda (elm)
      ;;           (if (= 1 (length elm))
      ;;               (car elm)
      ;;             (format "[%s]" (string-join elm ", ")))))
-     (strgen :title "title: \"%s\"\n" (lambda (elm) (car elm)))
+     (strgen :title "title: %s\n"
+             (lambda (title)
+               (json-serialize
+                (org-export-data-with-backend title org-zenn--plain-text-backend info))))
      ;; (strgen :description "description: \"%s\"\n")
      ;; (strgen :gfm-category "category: %s\n")
      (strgen :gfm-tags "topics: [%s]\n"
-             (lambda (elm) (string-join (split-string elm " " 'omit) ", ")))
+             (lambda (tags)
+               (mapconcat #'json-serialize (split-string tags) ", ")))
      ;; (strgen :keywords "keywords: [%s]\n"
      ;;         (lambda (elm) (string-join (split-string elm " " 'omit) ", ")))
      ;; (strgen :date "date: %s\n"
@@ -560,7 +528,7 @@ CONTENTS is GFM formart string, INFO is communication channel."
 ;;; frontend
 
 ;;;###autoload
-(defun org-zenn-export-as-markdown (&optional async subtreep visible-only)
+(defun org-zenn-export-as-markdown (&optional async subtreep visible-only body-only)
   "Export current buffer to a Zenn Flavored Markdown buffer.
 
 If narrowing is active in the current buffer, only export its
@@ -579,12 +547,14 @@ first.
 When optional argument VISIBLE-ONLY is non-nil, don't export
 contents of hidden elements.
 
-Export is done in a buffer named \"*Org GFM Export*\", which will
+When BODY-ONLY is non-nil, omit the frontmatter and surrounding text.
+
+Export is done in a buffer named \"*Org ZennMD Export*\", which will
 be displayed when `org-export-show-temporary-export-buffer' is
 non-nil."
   (interactive)
   (org-export-to-buffer 'zennmd "*Org ZennMD Export*"
-    async subtreep visible-only nil nil (lambda () (text-mode))))
+    async subtreep visible-only body-only nil #'text-mode))
 
 ;;;###autoload
 (defun org-zenn-convert-region-to-md ()
@@ -596,7 +566,7 @@ this command to convert it."
   (org-export-replace-region-by 'zennmd))
 
 ;;;###autoload
-(defun org-zenn-export-to-markdown (&optional async subtreep visible-only)
+(defun org-zenn-export-to-markdown (&optional async subtreep visible-only body-only)
   "Export current buffer to a Zenn Flavored Markdown file.
 
 If narrowing is active in the current buffer, only export its
@@ -615,10 +585,12 @@ first.
 When optional argument VISIBLE-ONLY is non-nil, don't export
 contents of hidden elements.
 
+When BODY-ONLY is non-nil, omit the frontmatter and surrounding text.
+
 Return output file's name."
   (interactive)
   (let ((outfile (org-export-output-file-name ".md" subtreep)))
-    (org-export-to-file 'zennmd outfile async subtreep visible-only)))
+    (org-export-to-file 'zennmd outfile async subtreep visible-only body-only)))
 
 ;;;###autoload
 (defun org-zenn-publish-to-markdown (plist filename pub-dir)
