@@ -51,6 +51,21 @@
       "emoji: 📝\ntype: tech\npublished: false\n")
      t)))
 
+(cort-deftest org-zenn/custom-frontmatter-types
+  '((:eq
+     (org-zenn-test-contains-p
+      (org-zenn-test-export
+       (concat "#+TITLE: Demo\n"
+               "#+GFM_CUSTOM_FRONT_MATTER: :description \"Example: with a colon\" :published false :price 12.5\n"
+               "#+GFM_CUSTOM_FRONT_MATTER: :label \"false\" :count 42 :empty \"\"\n"
+               "#+GFM_CUSTOM_FRONT_MATTER: :quote \"Say \\\"hello\\\" :world\" :enabled true\n"
+               "#+GFM_CUSTOM_FRONT_MATTER: :path \"C:\\\\\" :after \"next\"\n"))
+      (concat "description: \"Example: with a colon\"\n"
+              "published: false\nprice: 12.5\nlabel: \"false\"\ncount: 42\n"
+              "empty: \"\"\nquote: \"Say \\\"hello\\\" :world\"\nenabled: true\n"
+              "path: \"C:\\\\\"\nafter: \"next\"\n"))
+     t)))
+
 (cort-deftest org-zenn/source-fence
   '((:equal
      (org-zenn-test-export

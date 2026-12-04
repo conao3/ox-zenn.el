@@ -140,17 +140,34 @@ Zenn: https://zenn.dev/"
 ;;; functions
 
 (defun org-zenn--parse-property-arguments (str)
-  "Return an alist of Zenn frontmatter entries parsed from STR.
-
-STR is of type \":KEY1 VALUE1 :KEY2 VALUE2 ..\".  Given that, the
-returned value is ((KEY1 . VALUE1) (KEY2 . VALUE2) ..).
-
-Example: Input STR \":foo bar :baz 1 :zoo \\\"two words\\\"\" would
-convert to ((foo . \"bar\") (baz . 1) (zoo . \"two words\"))."
-  (mapcar
-   (lambda (elm)
-     `(,(intern (substring (symbol-name (car elm)) 1)) . ,(cdr elm)))
-   (org-babel-parse-header-arguments str t)))
+  "Return keys and literal YAML values from STR of the form :KEY VALUE."
+  (with-temp-buffer
+    (let ((table (make-syntax-table)))
+      (modify-syntax-entry ?\; "." table)
+      (set-syntax-table table))
+    (insert str)
+    (goto-char (point-min))
+    (let (entries key value-start)
+      (while (re-search-forward "\\(?:^\\|[ \t]+\\):\\([^ \t]+\\)" nil t)
+        (let ((boundary (match-beginning 0))
+              (field (match-string 1)))
+          (when (save-excursion
+                  (save-match-data
+                    (let ((state (syntax-ppss boundary)))
+                      (and (zerop (car state)) (not (nth 8 state))))))
+            (when key
+              (push (cons key (or (org-string-nw-p
+                                   (string-trim (buffer-substring value-start boundary)))
+                                  "nil"))
+                    entries))
+            (setq key field
+                  value-start (point)))))
+      (when key
+        (push (cons key (or (org-string-nw-p
+                             (string-trim (buffer-substring value-start (point-max))))
+                            "nil"))
+              entries))
+      (nreverse entries))))
 
 (defun org-zenn--headline-level (headline info)
   "Return the Markdown heading level for HEADLINE using INFO."
