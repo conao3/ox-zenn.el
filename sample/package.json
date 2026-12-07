@@ -9,7 +9,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "zenn-cli": "^0.5.15"
+    "zenn-cli": "^0.5.18"
   },
   "overrides": {
     "@azure/msal-node": "^7.1.2"
