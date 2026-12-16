@@ -61,6 +61,8 @@ Zenn: https://zenn.dev/"
     (plain-text . org-zenn-plain-text)
     (strike-through . org-zenn-strike-through)
     (src-block . org-zenn-src-block)
+    (example-block . org-zenn-example-block)
+    (fixed-width . org-zenn-fixed-width)
     (link . org-zenn-link)
     (keyword . org-zenn-keyword)
     (quote-block . org-zenn-quote-block)
@@ -73,7 +75,7 @@ Zenn: https://zenn.dev/"
     (template . org-zenn-template))
   :options-alist
   ;; KEY KEYWORD OPTION DEFAULT BEHAVIOR
-  '((:last-modified "LAST_MODIFIED" nil (format-time-string "<%Y-%m-%d %a>"))
+  '((:last-modified "LAST_MODIFIED" nil nil)
     (:with-last-modified nil "last-modified" org-zenn-with-last-modified)
     (:gfm-headline-offset nil "headline-offset" org-zenn-headline-offset)
     (:zenn-headline-anchors nil nil nil)
@@ -93,7 +95,8 @@ Zenn: https://zenn.dev/"
   :type 'integer)
 
 (defcustom org-zenn-date-format "%Y-%m-%d"
-  "Date format for `org-zenn--create-date-string'."
+  "Legacy GFM date format, retained for compatibility.
+Zenn export does not generate a date field."
   :group 'org-zenn
   :type 'string)
 
@@ -132,7 +135,9 @@ Zenn: https://zenn.dev/"
   :type 'string)
 
 (defcustom org-zenn-with-last-modified t
-  "Non-nil means adding `last_modefied' property in frontmatter."
+  "Legacy GFM last-modified setting, retained for compatibility.
+Zenn export does not generate a last_modified field.  To include
+one for a downstream tool, add it to GFM_CUSTOM_FRONT_MATTER."
   :group 'org-zenn
   :type 'boolean)
 
@@ -140,34 +145,58 @@ Zenn: https://zenn.dev/"
 ;;; functions
 
 (defun org-zenn--parse-property-arguments (str)
-  "Return keys and literal YAML values from STR of the form :KEY VALUE."
-  (with-temp-buffer
-    (let ((table (make-syntax-table)))
-      (modify-syntax-entry ?\; "." table)
-      (set-syntax-table table))
-    (insert str)
-    (goto-char (point-min))
-    (let (entries key value-start)
-      (while (re-search-forward "\\(?:^\\|[ \t]+\\):\\([^ \t]+\\)" nil t)
-        (let ((boundary (match-beginning 0))
-              (field (match-string 1)))
-          (when (save-excursion
-                  (save-match-data
-                    (let ((state (syntax-ppss boundary)))
-                      (and (zerop (car state)) (not (nth 8 state))))))
-            (when key
-              (push (cons key (or (org-string-nw-p
-                                   (string-trim (buffer-substring value-start boundary)))
-                                  "nil"))
-                    entries))
-            (setq key field
-                  value-start (point)))))
-      (when key
-        (push (cons key (or (org-string-nw-p
-                             (string-trim (buffer-substring value-start (point-max))))
-                            "nil"))
-              entries))
-      (nreverse entries))))
+  "Return keys and literal YAML values from STR of the form :KEY VALUE.
+Recognize new keys only outside quoted scalars and flow collections."
+  (let ((index 0)
+        (end (length str))
+        (field-regexp ":\\([^ \t]+\\)")
+        (scalar-start t)
+        entries key value-start quote flow)
+    (cl-labels ((save-field
+                  (boundary)
+                  (when key
+                    (push (cons key (or (org-string-nw-p
+                                         (string-trim
+                                          (substring str value-start boundary)))
+                                        "nil"))
+                          entries))))
+      (while (< index end)
+        (let ((char (aref str index)))
+          (cond
+           (quote
+            (cond
+             ((and (eq quote ?\") (eq char ?\\))
+              (cl-incf index))
+             ((eq char quote)
+              (if (and (eq quote ?') (< (1+ index) end)
+                       (eq (aref str (1+ index)) ?'))
+                  (cl-incf index)
+                (setq quote nil)))))
+           ((memq char '(?\s ?\t)))
+           ((and (not flow)
+                 (or (zerop index) (memq (aref str (1- index)) '(?\s ?\t)))
+                 (eq char ?:)
+                 (eq index (string-match field-regexp str index)))
+            (let ((next-key (match-string 1 str))
+                  (next-start (match-end 0)))
+              (save-field index)
+              (setq key next-key
+                    value-start next-start
+                    index (1- next-start)
+                    scalar-start t)))
+           ((and scalar-start (memq char '(?\" ?')))
+            (setq quote char scalar-start nil))
+           ((and scalar-start (memq char '(?\[ ?{)))
+            (push (if (eq char ?\[) ?\] ?}) flow))
+           ((eq char (car flow))
+            (pop flow)
+            (setq scalar-start nil))
+           ((and flow (memq char '(?, ?:)))
+            (setq scalar-start t))
+           (t (setq scalar-start nil))))
+        (cl-incf index))
+      (save-field end))
+    (nreverse entries)))
 
 (defun org-zenn--headline-level (headline info)
   "Return the Markdown heading level for HEADLINE using INFO."
@@ -346,26 +375,62 @@ CONTENTS is the text with strike-through markup.  INFO is a plist
 holding contextual information."
   (format "~~%s~~" contents))
 
-(defun org-zenn-src-block (src-block _contents info)
-  "Transcode SRC-BLOCK as fenced Markdown code using INFO."
-  (let ((language (org-element-property :language src-block))
-        (body (org-export-format-code-default src-block info))
-        (length 3)
-        (start 0))
-    (while (string-match "`+" body start)
+(defun org-zenn--fenced-code (body &optional info-string)
+  "Wrap BODY in a Markdown code fence with optional INFO-STRING."
+  (let* ((marker (if (string-search "`" (or info-string "")) ?~ ?`))
+         (pattern (concat (char-to-string marker) "+"))
+         (length 3)
+         (start 0))
+    (while (string-match pattern body start)
       (setq length (max length (1+ (- (match-end 0) (match-beginning 0))))
             start (match-end 0)))
-    (let ((fence (make-string length ?`)))
-      (concat fence language "\n" body
+    (let ((fence (make-string length marker)))
+      (concat fence info-string "\n" body
               (unless (or (string-empty-p body) (string-suffix-p "\n" body)) "\n")
               fence))))
+
+(defun org-zenn-src-block (src-block _contents info)
+  "Transcode SRC-BLOCK as fenced Markdown code using INFO."
+  (let* ((language (org-element-property :language src-block))
+         (filename (org-export-read-attribute :attr_zenn src-block :filename)))
+    (org-zenn--fenced-code
+     (org-export-format-code-default src-block info)
+     (if (and language filename (not (string-blank-p filename))
+              (not (string-search ":" language)))
+         (concat language ":" filename)
+       language))))
+
+(defun org-zenn-example-block (example-block _contents info)
+  "Transcode EXAMPLE-BLOCK as a fenced literal example using INFO."
+  (org-zenn--fenced-code (org-export-format-code-default example-block info)))
+
+(defun org-zenn-fixed-width (fixed-width _contents _info)
+  "Transcode FIXED-WIDTH text as a fenced literal example."
+  (org-zenn--fenced-code (org-element-property :value fixed-width)))
+
+(defun org-zenn--join-prose-lines (text)
+  "Join soft breaks in TEXT without adding spaces within CJK text."
+  (let ((start 0) parts)
+    (while (string-match "[ \t]*\n[ \t]*" text start)
+      (let ((before (match-beginning 0))
+            (after (match-end 0)))
+        (push (substring text start before) parts)
+        ;; The line-breakable category covers Han, kana, and CJK
+        ;; punctuation, but not scripts that use ordinary word spaces.
+        (unless (and (> before 0) (< after (length text))
+                     (aref (char-category-set (aref text (1- before))) ?|)
+                     (aref (char-category-set (aref text after)) ?|))
+          (push " " parts))
+        (setq start after)))
+    (push (substring text start) parts)
+    (apply #'concat (nreverse parts))))
 
 (defun org-zenn-plain-text (text info)
   "Transcode TEXT as Markdown using export options INFO."
   (org-md-plain-text
    (if (plist-get info :preserve-breaks)
        text
-     (replace-regexp-in-string "[ \t]*\n[ \t]*" " " text))
+     (org-zenn--join-prose-lines text))
    info))
 
 (defun org-zenn-paragraph (paragraph contents _info)
@@ -485,61 +550,37 @@ holding export options."
       "\n\n"
       (org-zenn-footnote-section info)))))
 
+(defun org-zenn--frontmatter (info)
+  "Return the YAML fields to export using INFO.
+Custom fields override generated fields; the last value wins."
+  (let* ((title (plist-get info :title))
+         (topics (split-string (or (plist-get info :gfm-tags) "")))
+         (custom (plist-get info :gfm-custom-front-matter))
+         (entries (append
+                   (when title
+                     (list (cons "title"
+                                 (json-serialize
+                                  (org-export-data-with-backend
+                                   title org-zenn--plain-text-backend info)))))
+                   (when topics
+                     (list (cons "topics"
+                                 (format "[%s]"
+                                         (mapconcat #'json-serialize topics ", ")))))
+                   (and custom (org-zenn--parse-property-arguments custom))))
+         fields)
+    (dolist (entry entries)
+      (setf (alist-get (car entry) fields nil nil #'equal) (cdr entry)))
+    (mapconcat (lambda (entry) (format "%s: %s\n" (car entry) (cdr entry)))
+               (nreverse fields) "")))
+
 (defun org-zenn-template (contents info)
-  "Add frontmatter in Zenn Flavoured Markdown format.
-CONTENTS is the Markdown body.  INFO holds the export options."
-  (cl-flet ((strgen (key fmt &optional fn)
-                    (let ((val (plist-get info key)))
-                      (when (and val
-                                 (if (stringp val)
-                                     (not (string-empty-p val))
-                                   t))
-                        (format fmt (funcall (or fn #'identity) (plist-get info key)))))))
-    (concat
-     "---\n"
-     ;; Zenn article properties are emitted below.
-     ;; (strgen :gfm-layout "layout: %s\n")
-     ;; (strgen :author "author: %s\n"
-     ;;         (lambda (elm)
-     ;;           (if (= 1 (length elm))
-     ;;               (car elm)
-     ;;             (format "[%s]" (string-join elm ", ")))))
-     (strgen :title "title: %s\n"
-             (lambda (title)
-               (json-serialize
-                (org-export-data-with-backend title org-zenn--plain-text-backend info))))
-     ;; (strgen :description "description: \"%s\"\n")
-     ;; (strgen :gfm-category "category: %s\n")
-     (strgen :gfm-tags "topics: [%s]\n"
-             (lambda (tags)
-               (mapconcat #'json-serialize (split-string tags) ", ")))
-     ;; (strgen :keywords "keywords: [%s]\n"
-     ;;         (lambda (elm) (string-join (split-string elm " " 'omit) ", ")))
-     ;; (strgen :date "date: %s\n"
-     ;;         (lambda (elm)
-     ;;           (let ((val (if (listp elm) (car elm) elm)))
-     ;;             (if (eq 'timestamp (car-safe val))
-     ;;                 (org-timestamp-format val org-zenn-date-format)
-     ;;               (format-time-string org-zenn-date-format val)))))
-     ;; (when (plist-get info :with-last-modified)
-     ;;   (strgen :last-modified "last_modified: %s\n"
-     ;;           (lambda (elm)
-     ;;             (let ((val (if (listp elm) (car elm) elm)))
-     ;;               (if (eq 'timestamp (car-safe val))
-     ;;                   (org-timestamp-format val org-zenn-date-format)
-     ;;                 (format-time-string org-zenn-date-format (date-to-time val)))))))
-     (strgen :gfm-custom-front-matter
-             "%s\n"
-             (lambda (elm)
-               (mapconcat
-                (lambda (elm)
-                  (format "%s: %s" (car elm) (cdr elm)))
-                (org-zenn--parse-property-arguments elm)
-                "\n")))
-     "---\n"
-     (or (strgen :gfm-preamble "%s\n") "\n")
-     contents
-     (strgen :gfm-postamble "\n\n%s\n"))))
+  "Add frontmatter and surrounding text to CONTENTS using INFO."
+  (let ((preamble (org-string-nw-p (plist-get info :gfm-preamble)))
+        (postamble (org-string-nw-p (plist-get info :gfm-postamble))))
+    (concat "---\n" (org-zenn--frontmatter info) "---\n"
+            (if preamble (concat preamble "\n") "\n")
+            contents
+            (when postamble (concat "\n\n" postamble "\n")))))
 
 
 ;;; frontend

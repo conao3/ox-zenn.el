@@ -24,5 +24,8 @@ jobs:
           version: ${{ matrix.emacs_version }}
       - uses: conao3/setup-keg@v2.0.0
 
+      - name: Lint Lisp documentation
+        run: make lint
+
       - name: Run tests
         run: make test

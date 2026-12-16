@@ -103,6 +103,31 @@ Use =#+GFM_CUSTOM_FRONT_MATTER= for other Zenn article fields.
 #+GFM_CUSTOM_FRONT_MATTER: :emoji 📝 :type tech :published false
 #+end_example
 
+Custom values are literal YAML: quote strings that need quoting, and
+use =true= or =false= without quotes for booleans. Values containing an
+apparent =:key= should be quoted. A custom field can override =title= or
+=topics=, and the last value wins if a key is repeated.
+
+Zenn export does not generate a =last_modified= field from
+=#+LAST_MODIFIED= or =last-modified:=. If another tool needs that
+metadata, set =:last_modified= in =#+GFM_CUSTOM_FRONT_MATTER= explicitly.
+
+** Code Blocks and Examples
+
+Use =#+ATTR_ZENN: :filename src/example.js= above a source block to
+display a filename without changing its Org/Babel language:
+
+#+begin_example
+#+ATTR_ZENN: :filename src/example.js
+#+BEGIN_SRC js
+console.log("Hello");
+#+END_SRC
+#+end_example
+
+The older =#+BEGIN_SRC js:example.js= notation still takes precedence
+when both are present. Example blocks and colon-prefixed fixed-width
+text export as unhighlighted fenced code.
+
 ** Link Cards and Images
 
 An HTTP or HTTPS link alone in a paragraph exports as a bare URL for Zenn
@@ -125,12 +150,10 @@ Contributions are welcome. Please feel free to submit issues and pull requests.
 
 ** Development Setup
 
-Install [[https://github.com/conao3/keg][keg]] for running tests:
-
-#+begin_src shell
-git clone https://github.com/conao3/keg ~/.keg
-export PATH="$HOME/.keg/bin:$PATH"
-#+end_src
+Run =make test= to byte-compile and exercise the exporter with Emacs's
+built-in ERT runner. Run =make lint= to check Lisp documentation.
+Both commands run offline with Emacs and Make; use =EMACS=/path/to/emacs=
+to select a different installed Emacs.
 
 ** Workflow
 
