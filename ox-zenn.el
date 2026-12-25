@@ -67,6 +67,9 @@ Zenn: https://zenn.dev/"
     (keyword . org-zenn-keyword)
     (quote-block . org-zenn-quote-block)
     (latex-fragment . org-zenn-latex-fragment)
+    (latex-environment . org-zenn-latex-environment)
+    (subscript . org-zenn-subscript)
+    (superscript . org-zenn-superscript)
     (footnote-reference . org-zenn-footnote-reference)
     (table-cell . org-zenn-table-cell)
     (table-row . org-zenn-table-row)
@@ -144,8 +147,16 @@ one for a downstream tool, add it to GFM_CUSTOM_FRONT_MATTER."
 
 ;;; functions
 
+(defun org-zenn--yaml-string (str)
+  "Return STR as a double-quoted YAML scalar in multibyte text."
+  (let ((json (json-serialize str)))
+    (if (multibyte-string-p json)
+        json
+      (decode-coding-string json 'utf-8))))
+
 (defun org-zenn--parse-property-arguments (str)
   "Return keys and literal YAML values from STR of the form :KEY VALUE.
+A key without a value is null.
 Recognize new keys only outside quoted scalars and flow collections."
   (let ((index 0)
         (end (length str))
@@ -158,7 +169,7 @@ Recognize new keys only outside quoted scalars and flow collections."
                     (push (cons key (or (org-string-nw-p
                                          (string-trim
                                           (substring str value-start boundary)))
-                                        "nil"))
+                                        "null"))
                           entries))))
       (while (< index end)
         (let ((char (aref str index)))
@@ -224,6 +235,12 @@ Recognize new keys only outside quoted scalars and flow collections."
                   title)
           (and tags (concat "     " (org-make-tag-string tags))))))
 
+(defun org-zenn--escape-closing-hashes (heading)
+  "Escape the trailing hash run in HEADING to keep it from closing the line."
+  (if (string-match "\\(?:\\`\\|[ \t]\\)\\(#+\\)[ \t]*\\'" heading)
+      (replace-match "\\\\\\1" nil nil heading 1)
+    heading))
+
 (defun org-zenn-headline (headline contents info)
   "Transcode HEADLINE and its CONTENTS using export options INFO."
   (unless (org-element-property :footnote-section-p headline)
@@ -236,7 +253,9 @@ Recognize new keys only outside quoted scalars and flow collections."
                             (<= level 2))
                        'setext
                      (plist-get info :md-headline-style))
-                   level heading nil tags)
+                   level
+                   (if tags heading (org-zenn--escape-closing-hashes heading))
+                   nil tags)
                   contents)
         (let ((bullet
                (if (org-export-numbered-headline-p headline info)
@@ -260,7 +279,9 @@ Recognize new keys only outside quoted scalars and flow collections."
                '(code verbatim latex-fragment))
      ,@(mapcar (lambda (type)
                  (cons type (lambda (_datum contents _info) contents)))
-               '(bold italic strike-through underline subscript superscript))))
+               '(bold italic strike-through underline))
+     (subscript . org-zenn-subscript)
+     (superscript . org-zenn-superscript)))
   "Backend for plain text titles and Markdown heading anchor text.")
 
 (defun org-zenn--headline-anchors (info)
@@ -356,7 +377,9 @@ Recognize new keys only outside quoted scalars and flow collections."
           (setq length (max length (1+ (- (match-end 1) (match-beginning 1))))
                 start (match-end 0)))
         (let ((fence (make-string length ?:)))
-          (concat fence label "\n" (org-trim contents) "\n" fence))))))
+          (concat fence label "\n"
+                  (if contents (concat (org-trim contents) "\n") "")
+                  fence))))))
 
 (defun org-zenn-latex-fragment (latex-fragment _contents info)
   "Transcode LATEX-FRAGMENT as Zenn math when enabled in INFO."
@@ -368,6 +391,26 @@ Recognize new keys only outside quoted scalars and flow collections."
        ((string-prefix-p "\\(" value)
         (concat "$" (substring value 2 -2) "$"))
        (t value)))))
+
+(defun org-zenn-latex-environment (latex-environment _contents info)
+  "Transcode LATEX-ENVIRONMENT as a Zenn math block when enabled in INFO."
+  (when (plist-get info :with-latex)
+    (concat "$$\n"
+            (string-trim (org-remove-indentation
+                          (org-element-property :value latex-environment)))
+            "\n$$")))
+
+(defun org-zenn-subscript (subscript contents _info)
+  "Transcode SUBSCRIPT with CONTENTS as literal text.
+Zenn escapes HTML and has no Markdown syntax for subscripts."
+  (format (if (org-element-property :use-brackets-p subscript) "_{%s}" "_%s")
+          contents))
+
+(defun org-zenn-superscript (superscript contents _info)
+  "Transcode SUPERSCRIPT with CONTENTS as literal text.
+Zenn escapes HTML and has no Markdown syntax for superscripts."
+  (format (if (org-element-property :use-brackets-p superscript) "^{%s}" "^%s")
+          contents))
 
 (defun org-zenn-strike-through (_strike-through contents _info)
   "Transcode STRIKE-THROUGH from Org to Markdown (GFM).
@@ -464,7 +507,7 @@ holding contextual information."
                           ". "))
                 (org-export-data-with-backend
                  (org-export-get-alt-title headline info)
-                 (org-export-toc-entry-backend 'md) info))
+                 (org-export-toc-entry-backend 'zennmd) info))
                (gethash headline anchors)))
      headlines "\n")))
 
@@ -559,13 +602,14 @@ Custom fields override generated fields; the last value wins."
          (entries (append
                    (when title
                      (list (cons "title"
-                                 (json-serialize
+                                 (org-zenn--yaml-string
                                   (org-export-data-with-backend
                                    title org-zenn--plain-text-backend info)))))
                    (when topics
                      (list (cons "topics"
                                  (format "[%s]"
-                                         (mapconcat #'json-serialize topics ", ")))))
+                                         (mapconcat #'org-zenn--yaml-string
+                                                    topics ", ")))))
                    (and custom (org-zenn--parse-property-arguments custom))))
          fields)
     (dolist (entry entries)

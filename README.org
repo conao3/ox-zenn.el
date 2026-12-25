@@ -105,7 +105,8 @@ Use =#+GFM_CUSTOM_FRONT_MATTER= for other Zenn article fields.
 
 Custom values are literal YAML: quote strings that need quoting, and
 use =true= or =false= without quotes for booleans. Values containing an
-apparent =:key= should be quoted. A custom field can override =title= or
+apparent =:key= should be quoted. A key without a value exports as
+=null=. A custom field can override =title= or
 =topics=, and the last value wins if a key is repeated.
 
 Zenn export does not generate a =last_modified= field from
@@ -127,6 +128,12 @@ console.log("Hello");
 The older =#+BEGIN_SRC js:example.js= notation still takes precedence
 when both are present. Example blocks and colon-prefixed fixed-width
 text export as unhighlighted fenced code.
+
+** Math and Subscripts
+
+LaTeX fragments and =\begin{...}= environments export as Zenn math. Zenn
+escapes HTML, so subscripts and superscripts outside math export as
+literal text such as =H_2=. Use =\(H_2\)= to typeset them.
 
 ** Link Cards and Images
 

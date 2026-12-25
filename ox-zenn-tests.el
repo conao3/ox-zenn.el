@@ -215,6 +215,56 @@
    (equal (org-zenn-test-export "#+OPTIONS: \\n:t\n\nこれは\n日本語です。\n" t)
           "これは  \n日本語です。\n")))
 
+(ert-deftest org-zenn/japanese-article ()
+  (should
+   (equal (org-zenn-test-export
+           (concat "#+TITLE: 日本語 snake_case 📝\n"
+                   "#+GFM_TAGS: 日本語 emacs\n"
+                   "#+GFM_CUSTOM_FRONT_MATTER: :emoji 📝 :published_at :type tech\n"
+                   "\n本文です。\n"))
+          (concat "---\n"
+                  "title: \"日本語 snake_case 📝\"\n"
+                  "topics: [\"日本語\", \"emacs\"]\n"
+                  "emoji: 📝\npublished_at: null\ntype: tech\n"
+                  "---\n\n本文です。\n"))))
+
+(ert-deftest org-zenn/heading-closing-hashes ()
+  (dolist (case '(("a # b #" . "a # b \\#")
+                  ("a ##" . "a \\##")
+                  ("#" . "\\#")
+                  ("C#" . "C#")
+                  ("=#=" . "`#`")))
+    (should
+     (equal (string-trim (org-zenn-test-export (concat "* " (car case) "\n") t))
+            (concat "# " (cdr case))))))
+
+(ert-deftest org-zenn/subscripts-and-superscripts ()
+  (should
+   (equal (org-zenn-test-export "snake_case H_{2}O x^2 y^{ab}\n" t)
+          "snake_case H_{2}O x^2 y^{ab}\n"))
+  (should
+   (org-zenn-test-contains-p
+    (org-zenn-test-export "#+OPTIONS: toc:t\n* A snake_case\n" t)
+    "- [A snake_case](#a-snake_case)"
+    "# A snake_case")))
+
+(ert-deftest org-zenn/latex-environment ()
+  (should
+   (equal (org-zenn-test-export
+           "Before.\n\\begin{align}\na &= b \\\\\nc &= d\n\\end{align}\nAfter.\n" t)
+          "Before.\n\n$$\n\\begin{align}\na &= b \\\\\nc &= d\n\\end{align}\n$$\n\nAfter.\n"))
+  (should-not
+   (string-search
+    "align"
+    (org-zenn-test-export
+     "#+OPTIONS: tex:nil\n\\begin{align}\na\n\\end{align}\n" t))))
+
+(ert-deftest org-zenn/empty-container ()
+  (should
+   (equal (org-zenn-test-export
+           "#+ATTR_HTML: :x-type message\n#+BEGIN_QUOTE\n#+END_QUOTE\n" t)
+          ":::message\n:::\n")))
+
 (ert-deftest org-zenn/export-to-file ()
   (let* ((directory (make-temp-file "ox-zenn-test-" t))
          (source (expand-file-name "article.org" directory))
