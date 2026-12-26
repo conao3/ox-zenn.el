@@ -1,0 +1,33 @@
+{
+  "base": "10f6c705219c2380797a763bfdd22e281b46285b",
+  "environment": "Codex Cloud Debian 13, Emacs 30.1 (no portable dump), Org 9.7.11",
+  "command": "make test",
+  "wall_seconds": [
+    10.439846,
+    9.059888,
+    7.041931,
+    10.768158,
+    9.711473,
+    6.309188,
+    8.160883,
+    8.680186,
+    7.24946,
+    9.242423
+  ],
+  "median_seconds": 8.870037,
+  "exit_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "tests_per_run": 22,
+  "unexpected": 0,
+  "flakes_observed": 0
+}

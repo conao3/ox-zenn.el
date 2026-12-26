@@ -1,0 +1,51 @@
+Feature ox-zenn
+Backend zennmd derived from md
+Dispatcher z Z (buffer), z z (file), z o (open)
+
+:options-alist
+  ;; KEY KEYWORD OPTION DEFAULT BEHAVIOR
+  '((:last-modified "LAST_MODIFIED" nil nil)
+    (:with-last-modified nil "last-modified" org-zenn-with-last-modified)
+    (:gfm-headline-offset nil "headline-offset" org-zenn-headline-offset)
+    (:zenn-headline-anchors nil nil nil)
+    (:gfm-layout "GFM_LAYOUT" nil org-zenn-layout)
+    (:gfm-category "GFM_CATEGORY" nil org-zenn-category)
+    (:gfm-tags "GFM_TAGS" nil org-zenn-tags)
+    (:gfm-preamble "GFM_PREAMBLE" nil org-zenn-preamble)
+    (:gfm-postamble "GFM_POSTAMBLE" nil org-zenn-postamble)
+    (:gfm-custom-front-matter "GFM_CUSTOM_FRONT_MATTER" nil nil space))
+defgroup org-zenn nil
+defcustom org-zenn-headline-offset 0
+defcustom org-zenn-date-format "%Y-%m-%d"
+defcustom org-zenn-layout ""
+defcustom org-zenn-preamble ""
+defcustom org-zenn-postamble ""
+defcustom org-zenn-category ""
+defcustom org-zenn-tags ""
+defcustom org-zenn-with-last-modified t
+defun org-zenn-headline (headline contents info)
+defun org-zenn-link (link contents info)
+defun org-zenn-quote-block (quote-block contents info)
+defun org-zenn-latex-fragment (latex-fragment _contents info)
+defun org-zenn-latex-environment (latex-environment _contents info)
+defun org-zenn-subscript (subscript contents _info)
+defun org-zenn-superscript (superscript contents _info)
+defun org-zenn-strike-through (_strike-through contents _info)
+defun org-zenn-src-block (src-block _contents info)
+defun org-zenn-example-block (example-block _contents info)
+defun org-zenn-fixed-width (fixed-width _contents _info)
+defun org-zenn-plain-text (text info)
+defun org-zenn-paragraph (paragraph contents _info)
+defun org-zenn-toc (depth info &optional scope)
+defun org-zenn-keyword (keyword contents info)
+defun org-zenn-table-cell (_cell contents _info)
+defun org-zenn-table-row (_row contents _info)
+defun org-zenn-table (table _contents info)
+defun org-zenn-footnote-reference (footnote-reference _contents info)
+defun org-zenn-footnote-section (info)
+defun org-zenn-inner-template (contents info)
+defun org-zenn-template (contents info)
+defun org-zenn-export-as-markdown (&optional async subtreep visible-only body-only)
+defun org-zenn-convert-region-to-md ()
+defun org-zenn-export-to-markdown (&optional async subtreep visible-only body-only)
+defun org-zenn-publish-to-markdown (plist filename pub-dir)
