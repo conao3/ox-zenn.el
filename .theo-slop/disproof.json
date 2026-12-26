@@ -1,0 +1,129 @@
+{
+  "stage": 2,
+  "base": "62031905e4b3bbd7b0b520bc081b253aebde259b",
+  "counts": {
+    "survived": 3,
+    "disproved": 4,
+    "vetoed": 2
+  },
+  "workflow_actions_lock_needed": false,
+  "victim_sleeps": 0,
+  "environment": "Debian 13, Emacs 30.1 without portable dump, Org 9.7.11",
+  "checks": [
+    "make lint passed",
+    "make test passed (22/22)"
+  ],
+  "findings": [
+    {
+      "id": 1,
+      "source": "ox-zenn.el:49-52",
+      "title": "Dispatcher wrappers",
+      "verdict": "disproved",
+      "reason": "The Z and z callbacks forward all four flags to the public commands at ox-zenn.el:630-702. With list stubs, both lambdas and direct symbols returned (t sub visible body). Org accepts function actions. The dispatcher-body-only and export-to-file tests pass. This proves forwarding only, without an async child run. Both wrappers are live and replacing them fixes no observed failure. Keep o's separate async and open behavior."
+    },
+    {
+      "id": 2,
+      "source": "ox-zenn.el:85-86,106-109,130-133,596-618",
+      "title": "Layout and category",
+      "verdict": "vetoed",
+      "reason": "The built-in YAML generator ignores both fields, but org-export-get-environment for zennmd returned demo and sample from GFM_LAYOUT and GFM_CATEGORY. Export filters and derived backends can read those values. Removing the registrations at lines 85-86 would change that interface even if the two defcustoms remained. Preserve both options and defaults."
+    },
+    {
+      "id": 3,
+      "source": "ox-zenn.el:117-125",
+      "title": "Postamble example",
+      "verdict": "disproved",
+      "reason": "Lines 117-125 illustrate a generated-file notice and read-only footer a user can set. They are comments inside a live defcustom. The empty default and the nonblank postamble check in org-zenn-template already agree. Deletion would only remove an example."
+    },
+    {
+      "id": 4,
+      "source": "ox-zenn.el:555-558",
+      "title": "Footnote documentation",
+      "verdict": "survived",
+      "reason": "The public org-zenn-footnote-reference docstring at line 556 promises HTML. Its format string, the footnotes test and a batch export of Text[fn::note]. all show Markdown [^1]. Correct the docstring only. Keep the three arguments and emitted text."
+    },
+    {
+      "id": 5,
+      "source": "ox-zenn.el:573,591-594",
+      "title": "Footnote collection",
+      "verdict": "disproved",
+      "reason": "Advice counted two collections for Text[fn::note]. Org 9.7.11 rebuilds the alist via org-export--footnote-reference-map and org-element-map. The first call guards spacing and the second supplies definitions. The public one-argument section formatter returns a newline even for an empty list. Simply dropping the guard changes output. No measured 1.5x export gain justifies restructuring these callers."
+    },
+    {
+      "id": 6,
+      "source": "ox-zenn.el:582-590",
+      "title": "Template labels",
+      "verdict": "disproved",
+      "reason": "The comments at lines 582-590 separate the optional TOC, body and optional notes in a single concat. Removing them is a style preference with no change to spacing, output or test time."
+    },
+    {
+      "id": 7,
+      "source": "ox-zenn.el:304-308",
+      "title": "Repeated heading suffixes",
+      "verdict": "survived",
+      "reason": "Lines 304-308 restart at zero for each collision. Remembering the last suffix per base gave a 1.856x median paired speedup on the Stage 1 stress input. All outputs matched. Keep the occupied-name loop because explicit numeric headings can consume the next suffix. Both org-zenn-toc and org-zenn-link depend on the same anchor map."
+    },
+    {
+      "id": 8,
+      "source": "ox-zenn.el:268-285,596-607",
+      "title": "Timestamp loss in titles",
+      "verdict": "survived",
+      "reason": "With default timestamp settings, #+TITLE: Due <2026-01-01 Thu> now yielded title: \"Due now\". A heading with the same text preserved the date in both the heading and TOC label. The TOC target and a custom-ID link both used #due-now. The plain backend at lines 268-285 has no timestamp handler. Preserve the date in generated YAML and test the shared anchor path and custom title overrides. The renderer's exact slug was not verified."
+    },
+    {
+      "id": 9,
+      "source": "ox-zenn.el:344-346",
+      "title": "Described card links",
+      "verdict": "vetoed",
+      "reason": "The reported loss reproduces. Both explicit card forms emit @[card](https://example.com), while a described HTTPS link emits [Read](https://example.com). README.org:140-142 leaves precedence ambiguous. Commit 402176b retained the explicit embed behavior when adding the guidance. The links-and-images test covers these forms separately. The same fuzzy branch handles tweet and youtube IDs in the sample guide. Preserve established embeds until the intended behavior for described cards is explicit."
+    }
+  ],
+  "benchmark": {
+    "finding": 7,
+    "paired_seconds_baseline_candidate": [
+      [
+        1.419407,
+        0.735333
+      ],
+      [
+        1.48471,
+        0.769252
+      ],
+      [
+        1.481428,
+        0.825853
+      ],
+      [
+        1.507956,
+        0.818673
+      ],
+      [
+        1.421651,
+        0.727742
+      ],
+      [
+        1.549894,
+        1.013486
+      ],
+      [
+        1.501071,
+        0.779401
+      ],
+      [
+        1.428032,
+        0.813979
+      ],
+      [
+        1.472165,
+        0.89555
+      ],
+      [
+        1.472601,
+        0.787049
+      ]
+    ],
+    "median_speedup": 1.856496,
+    "second_smallest_speedup": 1.643867,
+    "all_outputs_equal": true
+  }
+}
