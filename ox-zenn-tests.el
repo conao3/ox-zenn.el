@@ -134,6 +134,39 @@
     "## A **heading**"
     "[Jump](#a-heading)")))
 
+(ert-deftest org-zenn/repeated-heading-anchors ()
+  (let ((output (org-zenn-test-export
+                 (concat "#+OPTIONS: toc:t\n* Same-1\n* Same\n* Same\n* Other\n"
+                         "* Same-3\n* Same\n* Same\n* Same-1\n* Other\n* Same\n")
+                 t))
+        (start 0)
+        anchors)
+    (while (string-match "](#\\([^)]+\\))" output start)
+      (push (match-string 1 output) anchors)
+      (setq start (match-end 0)))
+    (should
+     (equal (nreverse anchors)
+            '("same-1" "same" "same-2" "other" "same-3" "same-4" "same-5"
+              "same-1-1" "other-1" "same-6")))))
+
+(ert-deftest org-zenn/timestamps-in-titles ()
+  (let ((system-time-locale "C")
+        (source (concat "#+TITLE: Due <2026-01-01 Thu> now\n"
+                        "#+OPTIONS: toc:t\n%s"
+                        "* Due <2026-01-01 Thu> now\n"
+                        ":PROPERTIES:\n:CUSTOM_ID: due\n:END:\n[[#due][Jump]]\n")))
+    (should
+     (org-zenn-test-contains-p
+      (org-zenn-test-export (format source ""))
+      "title: \"Due <2026-01-01 Thu> now\"\n"
+      " now](#due-now)"
+      "[Jump](#due-now)"))
+    (should
+     (org-zenn-test-contains-p
+      (org-zenn-test-export
+       (format source "#+GFM_CUSTOM_FRONT_MATTER: :title Custom\n"))
+      "---\ntitle: Custom\n---\n"))))
+
 (ert-deftest org-zenn/local-table-of-contents ()
   (should
    (org-zenn-test-contains-p

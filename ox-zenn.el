@@ -284,6 +284,14 @@ Recognize new keys only outside quoted scalars and flow collections."
      (superscript . org-zenn-superscript)))
   "Backend for plain text titles and Markdown heading anchor text.")
 
+(defconst org-zenn--title-backend
+  (org-export-create-backend
+   :transcoders
+   (cons (cons 'timestamp (lambda (timestamp _contents _info)
+                            (org-trim (org-timestamp-translate timestamp))))
+         (org-export-backend-transcoders org-zenn--plain-text-backend)))
+  "Plain text backend for frontmatter titles, which keeps timestamps.")
+
 (defun org-zenn--headline-anchors (info)
   "Return Zenn heading anchors keyed by Org headline in INFO."
   (or (plist-get info :zenn-headline-anchors)
@@ -302,10 +310,12 @@ Recognize new keys only outside quoted scalars and flow collections."
                              "[[:space:]]+" "-" (downcase (string-trim heading)))
                             (append '(?! ?' ?\( ?\) ?~) url-unreserved-chars)))
                      (slug base)
-                     (suffix 0))
+                     ;; Used slugs map to the last suffix tried for them.
+                     (suffix (gethash base used 0)))
                 (while (gethash slug used)
                   (setq slug (format "%s-%d" base (cl-incf suffix))))
-                (puthash slug t used)
+                (puthash slug 0 used)
+                (puthash base suffix used)
                 (puthash headline slug anchors)))))
         (plist-put info :zenn-headline-anchors anchors)
         anchors)))
@@ -553,7 +563,7 @@ holding contextual information."
          "\n")))))
 
 (defun org-zenn-footnote-reference (footnote-reference _contents info)
-  "Transcode a FOOTNOTE-REFERENCE element from Org to HTML.
+  "Transcode a FOOTNOTE-REFERENCE element from Org to Markdown.
 CONTENTS is nil.  INFO is a plist holding contextual information."
   (format "[^%d]" (org-export-get-footnote-number footnote-reference info)))
 
@@ -604,7 +614,7 @@ Custom fields override generated fields; the last value wins."
                      (list (cons "title"
                                  (org-zenn--yaml-string
                                   (org-export-data-with-backend
-                                   title org-zenn--plain-text-backend info)))))
+                                   title org-zenn--title-backend info)))))
                    (when topics
                      (list (cons "topics"
                                  (format "[%s]"
